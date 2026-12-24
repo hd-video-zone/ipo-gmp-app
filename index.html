@@ -75,7 +75,7 @@
     </div>
 
     <div class="px-4 py-1 bg-gray-50 border-b border-gray-200 flex justify-between text-[10px] text-gray-500">
-      <span>100% Ad-Free Personal IPO Tracker</span>
+      <span>Live GMP + Smart Sub-Based Est. GMP</span>
       <span id="lastUpdated" class="text-green-600 font-semibold">Syncing Live...</span>
     </div>
   </header>
@@ -143,7 +143,7 @@
     let allIpos = [];
     let currentTab = 'OPEN';
     let savedNames = JSON.parse(localStorage.getItem('savedIpos') || '[]');
-    let logoCache = JSON.parse(localStorage.getItem('logoCache_v5') || '{}');
+    let logoCache = JSON.parse(localStorage.getItem('logoCache_v6') || '{}');
     let activeCalcIpo = null;
     let calcLots = 1;
 
@@ -211,7 +211,7 @@
     function isValidRealLogo(url) {
       if (!url) return false;
       const low = url.toLowerCase();
-      if (/investorgain-logo|ig-logo|playstore|appstore|google|facebook|twitter|whatsapp|telegram|arrow|spinner|loader|banner|ads|favicon/i.test(low)) {
+      if (/assets\/images\/logo|investorgain-logo|ig-logo|playstore|appstore|google|facebook|twitter|whatsapp|telegram|arrow|spinner|loader|banner|ads|favicon/i.test(low)) {
         return false;
       }
       return /\.(png|jpg|jpeg|webp|svg)/i.test(low);
@@ -264,9 +264,48 @@
       return 'UPCOMING';
     }
 
-    async function autoFetchAllLogos(ipos) {
+    // Detail page ke HTML se real logo + live subscription nikal kar card ka Est. GMP recalculate karna
+    function extractSubAndRecalcGmp(doc, ipo) {
+      let bestSub = ipo.subTimes || 0;
+      const tables = Array.from(doc.querySelectorAll('table'));
+      for (const t of tables) {
+        const low = t.innerText.toLowerCase();
+        if (!low.includes('qib') && !low.includes('nii') && !low.includes('retail')) continue;
+        t.querySelectorAll('tr').forEach(tr => {
+          const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
+          if (cells.length >= 2) {
+            const label = cells[0].toLowerCase();
+            if (/^total/.test(label) || /overall/.test(label)) {
+              const val = cleanNum(cells[cells.length - 1]);
+              if (val > 0 && !cells[cells.length - 1].includes('%')) bestSub = Math.max(bestSub, val);
+            } else if (/retail|individual/.test(label) && bestSub === 0) {
+              const val = cleanNum(cells[cells.length - 1]);
+              if (val > 0 && !cells[cells.length - 1].includes('%')) bestSub = val;
+            }
+          }
+        });
+      }
+
+      if (bestSub > 0) {
+        ipo.subTimes = bestSub;
+        if (ipo.gmp === 0 || ipo.isSubEstimated) {
+          const est = estimateFromSubscription(ipo.upper_price, bestSub, ipo.category);
+          ipo.gmp = est.estGmp;
+          ipo.gmp_percent = est.estPct;
+          ipo.isSubEstimated = true;
+          ipo.est_listing = (ipo.upper_price + ipo.gmp).toFixed(0);
+          ipo.gmp_retailer = Math.round(ipo.gmp * ipo.retailerShares);
+          ipo.gmp_hni = Math.round(ipo.gmp * ipo.shniShares);
+          ipo.verdict = getVerdictBadge(ipo.gmp_percent, bestSub);
+          renderList();
+        }
+      }
+    }
+
+    async function autoSyncDetails(ipos) {
       for (const ipo of ipos) {
-        if (logoCache[ipo.name]) continue;
+        // Agar logo missing hai YA market GMP 0 hai toh detail page se live sub + logo sync karna
+        if (logoCache[ipo.name] && ipo.gmp > 0 && !ipo.isSubEstimated) continue;
         const autoSlug = ipo.slug || ipo.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-ipo';
         const fetchUrl = ipo.ipoId
           ? `${WORKER_URL}?mode=detail&id=${ipo.ipoId}&slug=${autoSlug}`
@@ -275,7 +314,8 @@
           const res = await fetch(fetchUrl);
           const html = await res.text();
           const doc = new DOMParser().parseFromString(html, 'text/html');
-          extractRealLogoFromDoc(doc, ipo.name);
+          if (!logoCache[ipo.name]) extractRealLogoFromDoc(doc, ipo.name);
+          extractSubAndRecalcGmp(doc, ipo);
         } catch (e) {}
       }
     }
@@ -397,7 +437,7 @@
         const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         document.getElementById('lastUpdated').innerText = `Live (${parsed.length}) • ${nowTime}`;
         renderList();
-        autoFetchAllLogos(parsed);
+        autoSyncDetails(parsed);
       } catch (e) {
         document.getElementById('lastUpdated').innerText = 'Retry Sync';
       }
@@ -427,11 +467,11 @@
         const rawSrc = img.getAttribute('data-src') || img.getAttribute('src') || '';
         const alt = (img.getAttribute('alt') || '').toLowerCase();
         const firstWord = companyName.split(' ')[0].toLowerCase();
-        if (rawSrc && (alt.includes(firstWord) || /\/ipo\/|\/company\/|\/logo\/|upload/i.test(rawSrc))) {
+        if (rawSrc && (alt.includes(firstWord) || /upload|ipo_logo|company_logo/i.test(rawSrc))) {
           const fullLogo = rawSrc.startsWith('http') ? rawSrc : 'https://www.investorgain.com' + (rawSrc.startsWith('/') ? '' : '/') + rawSrc;
           if (isValidRealLogo(fullLogo)) {
             logoCache[companyName] = fullLogo;
-            localStorage.setItem('logoCache_v5', JSON.stringify(logoCache));
+            localStorage.setItem('logoCache_v6', JSON.stringify(logoCache));
             const box = document.getElementById('detailLogoBox');
             if (box) box.innerHTML = `<img src="${fullLogo}" class="w-10 h-10 object-contain">`;
             renderList();
@@ -476,6 +516,9 @@
 
         const gmpColor = ipo.gmp > 0 ? 'text-green-600' : 'text-gray-600';
         const gmpLabel = ipo.isSubEstimated ? 'Sub-Based Est. GMP*:' : 'GMP Rumors*:';
+        const gmpText = (ipo.gmp === 0 && ipo.subTimes === 0)
+          ? 'Awaiting Sub'
+          : `₹${ipo.gmp} (${ipo.gmp_percent}%)`;
 
         const actionBtn = ipo.status === 'OPEN'
           ? `<button onclick="openApplyModal('${ipo.name}')" class="flex-1 py-2.5 rounded-full bg-[#4a4a4a] text-white font-bold text-xs">APPLY</button>`
@@ -510,7 +553,8 @@
           </div>
 
           <div class="space-y-1.5 text-xs border-b border-gray-100 py-3">
-            <div class="flex justify-between"><span class="text-gray-500">${gmpLabel}</span><span class="font-bold ${gmpColor}">₹${ipo.gmp} (${ipo.gmp_percent}%)</span></div>
+            <div class="flex justify-between"><span class="text-gray-500">${gmpLabel}</span><span class="font-bold ${gmpColor}">${gmpText}</span></div>
+            ${ipo.subTimes > 0 ? `<div class="flex justify-between"><span class="text-gray-500">Live Subscription:</span><span class="font-bold text-blue-600">${ipo.subTimes}x</span></div>` : ''}
             <div class="flex justify-between"><span class="text-gray-500">Last Heard:</span><span class="font-semibold text-gray-800">${ipo.last_heard}</span></div>
           </div>
 
@@ -556,7 +600,7 @@
         out.innerHTML = `<span class="text-blue-600 font-extrabold">${pct}% Chance</span> (1 out of every ${oneIn} applicants gets 1 lot)`;
       }
 
-      if (activeCalcIpo && activeCalcIpo.gmp === 0 && subTimes > 0) {
+      if (activeCalcIpo && (activeCalcIpo.gmp === 0 || activeCalcIpo.isSubEstimated) && subTimes > 0) {
         const est = estimateFromSubscription(activeCalcIpo.upper_price, subTimes, activeCalcIpo.category);
         const box = document.getElementById('subGmpFallbackBox');
         if (box) {
@@ -692,6 +736,7 @@
         const doc = new DOMParser().parseFromString(html, 'text/html');
 
         extractRealLogoFromDoc(doc, ipo.name);
+        extractSubAndRecalcGmp(doc, ipo);
 
         const allTables = Array.from(doc.querySelectorAll('table'));
         let sectionsHtml = '';
