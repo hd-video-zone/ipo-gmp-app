@@ -80,7 +80,7 @@
     </div>
 
     <div class="px-4 py-1 bg-gray-50 border-b border-gray-200 flex justify-between text-[10px] text-gray-500">
-      <span id="syncStatus">Live GMP + Listing Tracker</span>
+      <span id="syncStatus">Live GMP + Smart Implied Model</span>
       <span id="lastUpdated" class="text-green-600 font-semibold">Instant Cache</span>
     </div>
   </header>
@@ -146,9 +146,10 @@
 
   <script>
     const WORKER_URL = "https://ipo-live-api.addag6761.workers.dev";
-    let allIpos = JSON.parse(localStorage.getItem('ipoDataCache_v1') || '[]');
-    let currentTab = 'OPEN';
-    let showSubBoard = false;
+    let allIpos = JSON.parse(localStorage.getItem('ipoDataCache_v2') || '[]');
+    let dailyImpliedHistory = JSON.parse(localStorage.getItem('impliedGmpHistory_v1') || '{}');
+    let currentTab = localStorage.getItem('lastActiveTab') || 'OPEN';
+    let showSubBoard = localStorage.getItem('lastSubBoard') === '1';
     let savedNames = JSON.parse(localStorage.getItem('savedIpos') || '[]');
     let appliedNames = JSON.parse(localStorage.getItem('appliedIpos') || '[]');
     let logoCache = JSON.parse(localStorage.getItem('logoCache_v7') || '{}');
@@ -158,6 +159,11 @@
     if (localStorage.getItem('darkMode') === '1') {
       document.body.classList.add('dark');
       document.getElementById('darkBtn').innerText = '☀️';
+    }
+
+    function getTodayKey() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
     function toggleDarkMode() {
@@ -183,6 +189,7 @@
 
     function toggleSubBoard() {
       showSubBoard = !showSubBoard;
+      localStorage.setItem('lastSubBoard', showSubBoard ? '1' : '0');
       const btn = document.getElementById('subBoardBtn');
       if (showSubBoard) btn.className = 'px-2 py-0.5 rounded-md bg-blue-600 text-white border border-blue-600 text-[10px] font-bold';
       else btn.className = 'px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold';
@@ -240,16 +247,64 @@
       return /\.(png|jpg|jpeg|webp|svg)/i.test(low);
     }
 
-    function estimateFromSubscription(upperPrice, subTimes, category) {
-      if (subTimes <= 0) return { estGmp: 0, estPct: 0 };
-      let pct = 0;
-      if (subTimes >= 100) pct = category === 'SME' ? 55 : 42;
-      else if (subTimes >= 50) pct = category === 'SME' ? 38 : 28;
-      else if (subTimes >= 20) pct = 20;
-      else if (subTimes >= 8) pct = 12;
-      else if (subTimes >= 3) pct = 6;
-      else if (subTimes >= 1) pct = 2;
-      return { estGmp: Math.round((upperPrice * pct) / 100), estPct: pct };
+    // Smart Multi-Factor Implied GMP Engine (QIB + NII + Retail + Issue Size + P/E)
+    function calculateSmartImpliedGmp(ipo) {
+      const qib = ipo.subQib || 0;
+      const nii = ipo.subNii || 0;
+      const ret = ipo.subRetail || 0;
+      const total = ipo.subTimes || 0;
+      const sizeCr = cleanNum(ipo.issue_size);
+      const pe = ipo.peRatio || 0;
+
+      if (total <= 0 && qib <= 0 && nii <= 0 && ret <= 0) {
+        return { estGmp: 0, estPct: 0, confidence: 'Awaiting Data', delta: 0 };
+      }
+
+      let basePct = 0;
+      if (qib > 0 || nii > 0) {
+        const weightedSub = (qib * 0.50) + (nii * 0.30) + (ret * 0.20);
+        if (weightedSub >= 80) basePct = ipo.category === 'SME' ? 45 : 36;
+        else if (weightedSub >= 40) basePct = ipo.category === 'SME' ? 32 : 24;
+        else if (weightedSub >= 15) basePct = ipo.category === 'SME' ? 20 : 15;
+        else if (weightedSub >= 5) basePct = 9;
+        else if (weightedSub >= 1.5) basePct = 4;
+        else basePct = 0;
+      } else {
+        if (total >= 100) basePct = ipo.category === 'SME' ? 50 : 38;
+        else if (total >= 50) basePct = ipo.category === 'SME' ? 35 : 25;
+        else if (total >= 20) basePct = 18;
+        else if (total >= 8) basePct = 10;
+        else if (total >= 3) basePct = 5;
+        else if (total >= 1) basePct = 2;
+      }
+
+      if (sizeCr > 0) {
+        if (sizeCr > 3000) basePct *= 0.75;
+        else if (sizeCr < 150 && total >= 15) basePct *= 1.15;
+      }
+
+      if (pe > 0) {
+        if (pe <= 20) basePct *= 1.10;
+        else if (pe >= 60) basePct *= 0.80;
+      }
+
+      const finalPct = Math.round(Math.min(basePct, ipo.category === 'SME' ? 70 : 55) * 10) / 10;
+      const estGmp = Math.round((ipo.upper_price * finalPct) / 100);
+
+      let confidence = 'Low';
+      if (qib > 0 && nii > 0 && pe > 0) confidence = 'High';
+      else if (qib > 0 || total >= 2) confidence = 'Medium';
+
+      const todayKey = getTodayKey();
+      if (!dailyImpliedHistory[ipo.name]) dailyImpliedHistory[ipo.name] = {};
+      const hist = dailyImpliedHistory[ipo.name];
+      const prevDates = Object.keys(hist).filter(d => d !== todayKey).sort();
+      const prevVal = prevDates.length ? hist[prevDates[prevDates.length - 1]] : estGmp;
+      const delta = estGmp - prevVal;
+      hist[todayKey] = estGmp;
+      localStorage.setItem('impliedGmpHistory_v1', JSON.stringify(dailyImpliedHistory));
+
+      return { estGmp, estPct: finalPct, confidence, delta };
     }
 
     function getVerdictBadge(gmpPct, subTimes) {
@@ -311,30 +366,42 @@
     }
 
     function extractDetailSignals(doc, ipo) {
-      let bestSub = ipo.subTimes || 0;
       const gmpPoints = [];
       const tables = Array.from(doc.querySelectorAll('table'));
 
       for (const t of tables) {
         const low = t.innerText.toLowerCase();
-        // Subscription extract
+
+        // QIB, NII, Retail, Total Subscription alag-alag nikalna
         if (low.includes('qib') || low.includes('nii') || low.includes('retail')) {
           t.querySelectorAll('tr').forEach(tr => {
             const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
             if (cells.length >= 2) {
               const label = cells[0].toLowerCase();
-              if (/^total/.test(label) || /overall/.test(label)) {
-                const val = cleanNum(cells[cells.length - 1]);
-                if (val > 0 && !cells[cells.length - 1].includes('%')) bestSub = Math.max(bestSub, val);
-              } else if (/retail|individual/.test(label) && bestSub === 0) {
-                const val = cleanNum(cells[cells.length - 1]);
-                if (val > 0 && !cells[cells.length - 1].includes('%')) bestSub = val;
-              }
+              const lastCell = cells[cells.length - 1];
+              const val = lastCell.includes('%') ? 0 : cleanNum(lastCell);
+              if (val <= 0) return;
+
+              if (/^qib/.test(label)) ipo.subQib = val;
+              else if (/^nii|^hni|^shni|^bhni/.test(label)) ipo.subNii = Math.max(ipo.subNii || 0, val);
+              else if (/retail|individual/.test(label)) ipo.subRetail = val;
+              else if (/^total|overall/.test(label)) ipo.subTimes = Math.max(ipo.subTimes || 0, val);
             }
           });
         }
 
-        // GMP High/Low trend extract
+        // KPI table se P/E Ratio nikalna
+        if (low.includes('p/e') || low.includes('eps') || low.includes('ronw')) {
+          t.querySelectorAll('tr').forEach(tr => {
+            const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
+            if (cells.length >= 2 && /p\/e/i.test(cells[0])) {
+              const peVal = cleanNum(cells[cells.length - 1]);
+              if (peVal > 0 && peVal < 500) ipo.peRatio = peVal;
+            }
+          });
+        }
+
+        // GMP High/Low trend
         if (low.includes('gmp') && low.includes('date')) {
           t.querySelectorAll('tbody tr, tr').forEach(tr => {
             const cells = Array.from(tr.querySelectorAll('td')).map(c => c.innerText.trim());
@@ -345,16 +412,15 @@
           });
         }
 
-        // Listing price / Exchange extract for Closed/Listed IPOs
-        if (low.includes('listing at') || low.includes('listing price') || low.includes('nse') || low.includes('bse')) {
+        // Exchange / Listing price
+        if (low.includes('listing at') || low.includes('listing price')) {
           t.querySelectorAll('tr').forEach(tr => {
             const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
             if (cells.length >= 2) {
               const k = cells[0].toLowerCase();
-              const v = cells[1];
-              if (k.includes('listing at')) ipo.exchange = v.replace(/\s+/g, ' ');
-              if (k.includes('listing price') && cleanNum(v) > 0) {
-                ipo.actual_listing_price = cleanNum(v);
+              if (k.includes('listing at')) ipo.exchange = cells[1].replace(/\s+/g, ' ');
+              if (k.includes('listing price') && cleanNum(cells[1]) > 0) {
+                ipo.actual_listing_price = cleanNum(cells[1]);
               }
             }
           });
@@ -367,17 +433,18 @@
         ipo.gmp_trend = gmpPoints[0] >= gmpPoints[1] ? 'up' : 'down';
       }
 
-      if (bestSub > 0) {
-        ipo.subTimes = bestSub;
-        if (ipo.gmp === 0 || ipo.isSubEstimated) {
-          const est = estimateFromSubscription(ipo.upper_price, bestSub, ipo.category);
-          ipo.gmp = est.estGmp;
-          ipo.gmp_percent = est.estPct;
+      if (ipo.gmp === 0 || ipo.isSubEstimated) {
+        const model = calculateSmartImpliedGmp(ipo);
+        if (model.estGmp > 0) {
+          ipo.gmp = model.estGmp;
+          ipo.gmp_percent = model.estPct;
           ipo.isSubEstimated = true;
+          ipo.confidence = model.confidence;
+          ipo.dailyDelta = model.delta;
           ipo.est_listing = (ipo.upper_price + ipo.gmp).toFixed(0);
           ipo.gmp_retailer = Math.round(ipo.gmp * ipo.retailerShares);
           ipo.gmp_hni = Math.round(ipo.gmp * ipo.shniShares);
-          ipo.verdict = getVerdictBadge(ipo.gmp_percent, bestSub);
+          ipo.verdict = getVerdictBadge(ipo.gmp_percent, ipo.subTimes || ipo.subQib || 0);
         }
       }
     }
@@ -385,7 +452,7 @@
     async function autoSyncDetails(ipos) {
       const targets = ipos.filter(ipo => !logoCache[ipo.name] || ipo.gmp === 0 || ipo.isSubEstimated || ipo.status === 'CLOSED');
       if (!targets.length) return;
-      document.getElementById('syncStatus').innerText = `Syncing ${targets.length} details...`;
+      document.getElementById('syncStatus').innerText = `Analyzing ${targets.length} IPOs...`;
       for (let i = 0; i < targets.length; i += 4) {
         const batch = targets.slice(i, i + 4);
         await Promise.all(batch.map(async (ipo) => {
@@ -401,10 +468,10 @@
             extractDetailSignals(doc, ipo);
           } catch (e) {}
         }));
-        localStorage.setItem('ipoDataCache_v1', JSON.stringify(allIpos));
+        localStorage.setItem('ipoDataCache_v2', JSON.stringify(allIpos));
         renderList();
       }
-      document.getElementById('syncStatus').innerText = 'Live GMP + Listing Tracker';
+      document.getElementById('syncStatus').innerText = 'Live GMP + Smart Implied Model';
     }
 
     function updateTabCounts() {
@@ -484,13 +551,8 @@
           const pctMatch = gmpRaw.match(/\(([-+]?\d*\.?\d+)%\)/);
           let gmpPct = pctMatch ? parseFloat(pctMatch[1]) : (upperPrice > 0 ? parseFloat(((gmpVal / upperPrice) * 100).toFixed(1)) : 0);
           let isSubEstimated = false;
-
-          if (gmpVal === 0 && subTimes > 0) {
-            const est = estimateFromSubscription(upperPrice, subTimes, category);
-            gmpVal = est.estGmp;
-            gmpPct = est.estPct;
-            isSubEstimated = true;
-          }
+          let confidence = '';
+          let dailyDelta = 0;
 
           let lot = parseInt(cleanNum(lotRaw), 10);
           if (lot <= 0) lot = category === 'SME' ? 1000 : Math.max(1, Math.round(14500 / upperPrice));
@@ -499,7 +561,7 @@
           const shniShares = category === 'SME' ? retailerShares + lot : lot * Math.max(14, Math.ceil(205000 / (lot * upperPrice)));
           const bhniShares = category === 'SME' ? lot * 8 : lot * Math.max(68, Math.ceil(1005000 / (lot * upperPrice)));
 
-          parsed.push({
+          const ipoObj = {
             id: idx + 1,
             slug,
             ipoId,
@@ -519,7 +581,13 @@
             gmp: gmpVal,
             gmp_percent: gmpPct,
             isSubEstimated,
+            confidence,
+            dailyDelta,
             subTimes,
+            subQib: 0,
+            subNii: 0,
+            subRetail: 0,
+            peRatio: 0,
             verdict: getVerdictBadge(gmpPct, subTimes),
             last_heard: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             est_listing: (upperPrice + gmpVal).toFixed(0),
@@ -532,11 +600,26 @@
             retailerShares,
             shniShares,
             bhniShares
-          });
+          };
+
+          if (gmpVal === 0 && subTimes > 0) {
+            const model = calculateSmartImpliedGmp(ipoObj);
+            ipoObj.gmp = model.estGmp;
+            ipoObj.gmp_percent = model.estPct;
+            ipoObj.isSubEstimated = true;
+            ipoObj.confidence = model.confidence;
+            ipoObj.dailyDelta = model.delta;
+            ipoObj.est_listing = (upperPrice + model.estGmp).toFixed(0);
+            ipoObj.gmp_retailer = Math.round(model.estGmp * retailerShares);
+            ipoObj.gmp_hni = Math.round(model.estGmp * shniShares);
+            ipoObj.verdict = getVerdictBadge(model.estPct, subTimes);
+          }
+
+          parsed.push(ipoObj);
         });
 
         allIpos = parsed;
-        localStorage.setItem('ipoDataCache_v1', JSON.stringify(allIpos));
+        localStorage.setItem('ipoDataCache_v2', JSON.stringify(allIpos));
         updateTabCounts();
         const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         document.getElementById('lastUpdated').innerText = `Live (${parsed.length}) • ${nowTime}`;
@@ -550,6 +633,8 @@
     function setStatus(st) {
       currentTab = st;
       showSubBoard = false;
+      localStorage.setItem('lastActiveTab', st);
+      localStorage.setItem('lastSubBoard', '0');
       document.getElementById('subBoardBtn').className = 'px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold';
       ['OPEN', 'UPCOMING', 'CLOSED'].forEach(t => {
         document.getElementById('btn-' + t).className = 'py-3 ' + (t === st ? 'tab-' + t : '');
@@ -603,14 +688,14 @@
           <div class="overflow-x-auto">
             <table class="w-full detail-table text-xs">
               <thead>
-                <tr><th>Company</th><th>Close</th><th>Sub (x)</th><th>Est. GMP</th></tr>
+                <tr><th>Company</th><th>Close</th><th>QIB/Tot</th><th>Implied GMP</th></tr>
               </thead>
               <tbody>
                 ${openList.map(i => `
                   <tr onclick="openDetail(${i.id})" class="cursor-pointer active:bg-gray-50">
-                    <td class="font-bold text-gray-900">${i.name.slice(0, 18)}${i.name.length > 18 ? '…' : ''}</td>
+                    <td class="font-bold text-gray-900">${i.name.slice(0, 16)}${i.name.length > 16 ? '…' : ''}</td>
                     <td class="text-gray-500">${i.close_date}</td>
-                    <td class="font-extrabold text-blue-600">${i.subTimes > 0 ? i.subTimes + 'x' : '-'}</td>
+                    <td class="font-extrabold text-blue-600">${i.subQib > 0 ? i.subQib + 'x' : (i.subTimes > 0 ? i.subTimes + 'x' : '-')}</td>
                     <td class="font-bold ${i.gmp > 0 ? 'text-green-600' : 'text-gray-400'}">${i.gmp > 0 ? '₹' + i.gmp + ' (' + i.gmp_percent + '%)' : '-'}</td>
                   </tr>
                 `).join('')}
@@ -660,9 +745,14 @@
           : `<div class="w-11 h-11 rounded-xl border font-extrabold text-sm flex items-center justify-center shrink-0 ${ipo.logo.cls}">${ipo.logo.initials}</div>`;
 
         const gmpColor = ipo.gmp > 0 ? 'text-green-600' : 'text-gray-600';
-        const gmpLabel = ipo.isSubEstimated ? 'Sub-Based Est. GMP*:' : 'GMP Rumors*:';
+        const gmpLabel = ipo.isSubEstimated ? 'Implied Est. GMP (Model)*:' : 'GMP Rumors*:';
         const trendArrow = ipo.gmp_trend === 'up' ? ' <span class="text-green-600">↑</span>' : (ipo.gmp_trend === 'down' ? ' <span class="text-red-500">↓</span>' : '');
-        const gmpText = (ipo.gmp === 0 && ipo.subTimes === 0) ? 'Awaiting Sub' : `₹${ipo.gmp} (${ipo.gmp_percent}%)${trendArrow}`;
+        const deltaBadge = (ipo.isSubEstimated && ipo.dailyDelta !== 0)
+          ? ` <span class="text-[10px] ${ipo.dailyDelta > 0 ? 'text-green-600' : 'text-red-500'}">(${ipo.dailyDelta > 0 ? '+' : ''}₹${ipo.dailyDelta} vs yday)</span>`
+          : '';
+        const gmpText = (ipo.gmp === 0 && ipo.subTimes === 0 && !ipo.subQib)
+          ? 'Awaiting Sub'
+          : `₹${ipo.gmp} (${ipo.gmp_percent}%)${trendArrow}${deltaBadge}`;
 
         const quoteQuery = encodeURIComponent(`${ipo.name} share price NSE BSE`);
         const listPriceDisplay = ipo.actual_listing_price > 0
@@ -685,6 +775,7 @@
                 <div class="flex flex-wrap items-center gap-1 mt-1">
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${ipo.verdict.cls}">${ipo.verdict.text}</span>
                   ${urgency ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${urgency.cls}">${urgency.text}</span>` : ''}
+                  ${ipo.isSubEstimated && ipo.confidence ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700">${ipo.confidence} Conf.</span>` : ''}
                 </div>
               </div>
             </div>
@@ -707,7 +798,8 @@
           <div class="space-y-1.5 text-xs border-b border-gray-100 py-3">
             <div class="flex justify-between"><span class="text-gray-500">${gmpLabel}</span><span class="font-bold ${gmpColor}">${gmpText}</span></div>
             ${ipo.gmp_low && ipo.gmp_high ? `<div class="flex justify-between"><span class="text-gray-500">GMP Range (L/H):</span><span class="font-semibold text-gray-700">₹${ipo.gmp_low} – ₹${ipo.gmp_high}</span></div>` : ''}
-            ${ipo.subTimes > 0 ? `<div class="flex justify-between"><span class="text-gray-500">Live Subscription:</span><span class="font-bold text-blue-600">${ipo.subTimes}x</span></div>` : ''}
+            ${ipo.subTimes > 0 || ipo.subQib > 0 ? `<div class="flex justify-between"><span class="text-gray-500">Sub (QIB / NII / RII / Tot):</span><span class="font-bold text-blue-600">${ipo.subQib || '-'} / ${ipo.subNii || '-'} / ${ipo.subRetail || '-'} / ${ipo.subTimes || '-'}x</span></div>` : ''}
+            ${ipo.peRatio > 0 ? `<div class="flex justify-between"><span class="text-gray-500">Valuation (P/E):</span><span class="font-semibold text-gray-700">${ipo.peRatio}x</span></div>` : ''}
             <div class="flex justify-between"><span class="text-gray-500">Exchange / Listing:</span><span class="font-bold text-emerald-700">${ipo.exchange} • ${listPriceDisplay}</span></div>
           </div>
 
@@ -721,7 +813,7 @@
             <button onclick="toggleApplied('${ipo.name.replace(/'/g, "\\'")}')" class="px-3 py-2.5 rounded-full text-[11px] font-bold border ${isApplied ? 'bg-green-600 text-white border-green-600' : 'bg-gray-50 text-gray-600 border-gray-300'}">${isApplied ? 'Applied ✓' : 'Mark'}</button>
             ${actionBtn}
           </div>
-          <p class="text-[10px] text-gray-400 mt-2">* Info is indicative, not investment advice.</p>
+          <p class="text-[10px] text-gray-400 mt-2">* Indicative model estimate from live demand/KPI, not unofficial GMP or investment advice.</p>
         </div>`;
       }).join('');
     }
@@ -752,10 +844,11 @@
       }
 
       if (activeCalcIpo && (activeCalcIpo.gmp === 0 || activeCalcIpo.isSubEstimated) && subTimes > 0) {
-        const est = estimateFromSubscription(activeCalcIpo.upper_price, subTimes, activeCalcIpo.category);
+        const tempIpo = { ...activeCalcIpo, subRetail: subTimes, subTimes: Math.max(activeCalcIpo.subTimes || 0, subTimes) };
+        const model = calculateSmartImpliedGmp(tempIpo);
         const box = document.getElementById('subGmpFallbackBox');
         if (box) {
-          box.innerHTML = `💡 <b>Sub-Based Est. GMP:</b> ₹${est.estGmp} (${est.estPct}%) • Est. Listing: ₹${activeCalcIpo.upper_price + est.estGmp}`;
+          box.innerHTML = `💡 <b>Implied Est. GMP (Model):</b> ₹${model.estGmp} (${model.estPct}%) • Est. Listing: ₹${activeCalcIpo.upper_price + model.estGmp}`;
           box.classList.remove('hidden');
         }
       }
@@ -809,12 +902,12 @@
 
         <div class="bg-white rounded-2xl p-4 shadow-sm">
           <div class="flex justify-between items-center mb-2">
-            <span class="font-bold text-sm">🎯 Allotment Chance & Sub-GMP</span>
+            <span class="font-bold text-sm">🎯 Allotment Chance & Implied GMP</span>
             <span class="text-[10px] bg-green-50 text-green-700 px-2 py-0.5 rounded-full font-bold">Retailer Odds</span>
           </div>
           <div class="flex items-center justify-between gap-2 bg-gray-50 p-2.5 rounded-xl border border-gray-100 text-xs">
             <span class="text-gray-600 font-semibold">Retailer Sub (Times):</span>
-            <input type="number" id="subTimesInput" value="${ipo.subTimes || 1.0}" step="0.5" min="0.1" oninput="updateAllotmentChance()" class="w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold bg-white text-gray-900">
+            <input type="number" id="subTimesInput" value="${ipo.subRetail || ipo.subTimes || 1.0}" step="0.5" min="0.1" oninput="updateAllotmentChance()" class="w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold bg-white text-gray-900">
           </div>
           <div id="chanceResult" class="mt-2.5 text-xs text-gray-800 bg-blue-50/60 p-2.5 rounded-xl border border-blue-100"></div>
           <div id="subGmpFallbackBox" class="hidden mt-2 text-xs text-emerald-800 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200"></div>
@@ -832,7 +925,7 @@
           <div class="grid grid-cols-3 gap-2 text-center text-xs">
             <div class="bg-gray-50 p-2.5 rounded-xl"><div class="text-[10px] text-gray-400">Total Shares</div><div id="calcShares" class="font-bold mt-0.5">${ipo.retailerShares.toLocaleString('en-IN')}</div></div>
             <div class="bg-gray-50 p-2.5 rounded-xl"><div class="text-[10px] text-gray-400">Amount Blocked</div><div id="calcBlocked" class="font-bold mt-0.5">₹${(ipo.retailerShares * ipo.upper_price).toLocaleString('en-IN')}</div></div>
-            <div class="bg-green-50 p-2.5 rounded-xl"><div class="text-[10px] text-green-700">Est. GMP Profit</div><div id="calcProfit" class="font-extrabold text-green-700 mt-0.5">₹${ipo.gmp_retailer.toLocaleString('en-IN')}</div></div>
+            <div class="bg-green-50 p-2.5 rounded-xl"><div class="text-[10px] text-green-700">Est. Profit</div><div id="calcProfit" class="font-extrabold text-green-700 mt-0.5">₹${ipo.gmp_retailer.toLocaleString('en-IN')}</div></div>
           </div>
         </div>
 
@@ -867,7 +960,7 @@
 
         <div id="liveSubBox" class="space-y-3">
           <div class="bg-white rounded-2xl p-4 shadow-sm text-xs text-gray-500">
-            Loading Live Subscription, Reservation, Financials & GMP History...
+            Loading Live Subscription, Reservation, Financials & KPI History...
           </div>
         </div>
 
@@ -888,6 +981,7 @@
 
         extractRealLogoFromDoc(doc, ipo.name);
         extractDetailSignals(doc, ipo);
+        updateAllotmentChance();
 
         const allTables = Array.from(doc.querySelectorAll('table'));
         let sectionsHtml = '';
@@ -958,12 +1052,19 @@
     }
 
     function shareText(name, gmp, pct) {
-      const txt = `${name} Live GMP: ₹${gmp} (${pct}%). Check Live Subscription & Allotment!`;
+      const txt = `${name} Implied/Live GMP: ₹${gmp} (${pct}%). Check Live Subscription & Allotment!`;
       if (navigator.share) navigator.share({ title: name, text: txt });
       else alert(txt);
     }
 
-    // Instant load from cache first, then live sync in background
+    // Restore active tab UI on refresh
+    ['OPEN', 'UPCOMING', 'CLOSED'].forEach(t => {
+      document.getElementById('btn-' + t).className = 'py-3 ' + (t === currentTab ? 'tab-' + t : '');
+    });
+    if (showSubBoard) {
+      document.getElementById('subBoardBtn').className = 'px-2 py-0.5 rounded-md bg-blue-600 text-white border border-blue-600 text-[10px] font-bold';
+    }
+
     if (allIpos.length) {
       updateTabCounts();
       renderList();
