@@ -80,7 +80,7 @@
         <h2 id="detailHeaderTitle" class="font-bold text-sm truncate flex-1 text-center">IPO Details</h2>
         <button id="detailShareBtn" class="w-9 h-9 rounded-full bg-soft flex items-center justify-center text-sm shrink-0">↗</button>
       </div>
-      <!-- Quick Jump Pills (Scroll to Section on Same Page) -->
+      <!-- Quick Jump Pills -->
       <div class="flex items-center gap-2 overflow-x-auto no-scrollbar px-3 pb-2.5 text-xs font-bold">
         <button onclick="scrollToSec('sec-details', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap pill-active">IPO Details</button>
         <button onclick="scrollToSec('sec-subscription', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Subscription</button>
@@ -147,7 +147,7 @@
 
   <script>
     const WORKER_URL = "https://ipo-live-api.addag6761.workers.dev";
-    let allIpos = JSON.parse(localStorage.getItem('ipoDataCache_v5') || '[]');
+    let allIpos = JSON.parse(localStorage.getItem('ipoDataCache_v6') || '[]');
     let logoCache = JSON.parse(localStorage.getItem('logoCache_v7') || '{}');
     let savedNames = JSON.parse(localStorage.getItem('savedIpos') || '[]');
     let appliedNames = JSON.parse(localStorage.getItem('appliedIpos') || '[]');
@@ -241,6 +241,7 @@
       else if (/(IPOC|SMEC)$/i.test(raw.trim())) badge = 'CLOSED';
 
       let cleaned = raw
+        .replace(/\[email\s*protected\]/gi, '')
         .replace(/(Allotted|Listed|Open|Close|Upcoming)$/gi, '')
         .replace(/(IPOO|IPOU|IPOC|SMEO|SMEU|SMEC)$/gi, '')
         .replace(/\bIPO\b/gi, '')
@@ -263,6 +264,7 @@
       return /\.(png|jpg|jpeg|webp|svg)/i.test(url);
     }
 
+    // Dec/Nov -> Jan/Feb year rollover safe parser
     function parseIndianDate(str) {
       const m = String(str || '').match(/(\d{1,2})[-\s]([A-Za-z]{3})/);
       if (!m) return null;
@@ -270,7 +272,21 @@
       const mon = months[m[2].toLowerCase()];
       if (mon === undefined) return null;
       const now = new Date();
-      return new Date(now.getFullYear(), mon, parseInt(m[1], 10));
+      let yr = now.getFullYear();
+      if (now.getMonth() >= 10 && mon <= 1) yr += 1;
+      else if (now.getMonth() <= 1 && mon >= 10) yr -= 1;
+      return new Date(yr, mon, parseInt(m[1], 10));
+    }
+
+    function isAlreadyListed(ipo) {
+      if (ipo.badge === 'LISTED' || ipo.listingPrice > 0) return true;
+      const l = parseIndianDate(ipo.listing_date);
+      if (!l) return false;
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      if (l < today) return true;
+      if (l.getTime() === today.getTime() && now.getHours() >= 10) return true;
+      return false;
     }
 
     function daysUntil(dateStr) {
@@ -300,9 +316,8 @@
       return 'UPCOMING';
     }
 
-    // Real-Data GMP Calculation Engine (QIB + NII + Retail + Issue Size + P/E)
+    // Real-Data GMP Calculation Engine (Active until listing)
     function recalcSmartGmp(ipo) {
-      // Agar website par asli live GMP > 0 hai to wahi rakho
       if (ipo.rawGmp > 0) {
         ipo.gmp = ipo.rawGmp;
         ipo.gmp_percent = ipo.upper_price > 0 ? Number(((ipo.rawGmp / ipo.upper_price) * 100).toFixed(1)) : 0;
@@ -414,9 +429,9 @@
     }
 
     async function autoSyncHomeSignals(ipos) {
-      const targets = ipos.filter(i => !logoCache[i.name] || i.gmp === 0 || (i.status === 'CLOSED' && !i.listingPrice));
+      const targets = ipos.filter(i => !logoCache[i.name] || (!isAlreadyListed(i) && i.gmp === 0) || (isAlreadyListed(i) && !i.listingPrice));
       if (!targets.length) return;
-      document.getElementById('syncStatus').innerText = `Calculating live GMP (${targets.length})...`;
+      document.getElementById('syncStatus').innerText = `Syncing live data (${targets.length})...`;
       for (let i = 0; i < targets.length; i += 3) {
         const batch = targets.slice(i, i + 3);
         await Promise.all(batch.map(async (ipo) => {
@@ -430,7 +445,7 @@
             syncSignalsFromDoc(doc, ipo);
           } catch (e) {}
         }));
-        localStorage.setItem('ipoDataCache_v5', JSON.stringify(allIpos));
+        localStorage.setItem('ipoDataCache_v6', JSON.stringify(allIpos));
         renderHome();
       }
       document.getElementById('syncStatus').innerText = 'Live GMP + Real-Data Calculation';
@@ -542,7 +557,7 @@
         });
 
         allIpos = parsed;
-        localStorage.setItem('ipoDataCache_v5', JSON.stringify(allIpos));
+        localStorage.setItem('ipoDataCache_v6', JSON.stringify(allIpos));
         document.getElementById('lastUpdated').innerText = `Live (${parsed.length}) • ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
         renderHome();
         autoSyncHomeSignals(parsed);
@@ -582,11 +597,12 @@
       }
 
       const isClosedTab = activeSegment === 'CLOSED' && (activeNav === 'MAINBOARD' || activeNav === 'SME');
-      const awaiting = isClosedTab ? list.filter(i => i.badge !== 'LISTED') : list;
-      const listed = isClosedTab ? list.filter(i => i.badge === 'LISTED') : [];
+      const awaiting = isClosedTab ? list.filter(i => !isAlreadyListed(i)) : list;
+      const listed = isClosedTab ? list.filter(i => isAlreadyListed(i)) : [];
 
       let html = '';
 
+      // Open, Upcoming, and Allotment Awaited (GMP active until listing)
       if (awaiting.length) {
         html += isClosedTab
           ? `<div class="flex items-center gap-2 px-1"><span class="text-sm font-extrabold">Awaiting Listing</span><span class="px-2 py-0.5 rounded-full bg-soft text-[11px] font-bold">${awaiting.length}</span></div>`
@@ -636,10 +652,11 @@
         }).join('');
       }
 
+      // Already Listed IPOs (No GMP, Live NSE/BSE Price link)
       if (listed.length) {
         html += `<div class="flex items-center gap-2 px-1 pt-2"><span class="text-sm font-extrabold">Listed IPOs</span><span class="px-2 py-0.5 rounded-full bg-soft text-[11px] font-bold">${listed.length}</span></div>`;
         html += listed.map(ipo => {
-          const listPx = ipo.listingPrice > 0 ? ipo.listingPrice : (ipo.gmp > 0 ? ipo.upper_price + ipo.gmp : 0);
+          const listPx = ipo.listingPrice > 0 ? ipo.listingPrice : 0;
           const pct = (listPx > 0 && ipo.upper_price > 0) ? (((listPx - ipo.upper_price) / ipo.upper_price) * 100).toFixed(2) : null;
           const isGain = pct !== null ? parseFloat(pct) >= 0 : true;
 
@@ -659,14 +676,18 @@
             <div class="grid grid-cols-3 gap-2 bg-soft rounded-xl p-3 text-center mb-2.5">
               <div><div class="text-[10px] text-sub">Offer Price</div><div class="font-bold text-xs mt-0.5">${ipo.price}</div></div>
               <div><div class="text-[10px] text-sub">Subs</div><div class="font-bold text-xs mt-0.5">${ipo.subTimes > 0 ? ipo.subTimes + '×' : '-'}</div></div>
-              <div><div class="text-[10px] text-sub">Listing</div><div class="font-bold text-xs mt-0.5 ${pct !== null ? (isGain ? 'text-emerald-600' : 'text-red-500') : ''}">${listPx > 0 ? `₹${listPx} (${pct}%)` : 'Check'}</div></div>
+              <div><div class="text-[10px] text-sub">Listing</div><div class="font-bold text-xs mt-0.5 ${pct !== null ? (isGain ? 'text-emerald-600' : 'text-red-500') : ''}">${listPx > 0 ? `₹${listPx} (${pct}%)` : 'Listed'}</div></div>
             </div>
 
             ${pct !== null ? `
               <div class="px-3 py-2 rounded-xl text-[11px] font-bold ${isGain ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">
                 ${isGain ? '↗' : '↘'} Listing Price: ₹${listPx} at a ${isGain ? 'Premium' : 'Discount'} of ${Math.abs(pct)}%
               </div>
-            ` : ''}
+            ` : `
+              <div class="px-3 py-2 rounded-xl text-[11px] font-bold bg-blue-50 text-blue-700">
+                📈 Already Listed on ${ipo.exchange} — Tap Live Price ↗
+              </div>
+            `}
           </div>`;
         }).join('');
       }
@@ -807,7 +828,6 @@
       `;
     }
 
-    // Renders ALL 5 sections stacked on ONE scrollable page
     function renderDetailBody() {
       const ipo = activeDetailIpo;
       if (!ipo) return;
@@ -815,10 +835,11 @@
       const body = document.getElementById('detailBody');
 
       if (!d) {
-        body.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center text-xs text-sub border border-line">Fetching live data & calculating GMP for ${ipo.name}...</div>`;
+        body.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center text-xs text-sub border border-line">Fetching live data for ${ipo.name}...</div>`;
         return;
       }
 
+      const listedNow = isAlreadyListed(ipo);
       const retLots = Math.round(ipo.retailerShares / ipo.lot_size);
       const shniLots = Math.round(ipo.shniShares / ipo.lot_size);
       const bhniLots = Math.round(ipo.bhniShares / ipo.lot_size);
@@ -844,7 +865,7 @@
               <div class="min-w-0">
                 <div class="font-extrabold text-base truncate">${ipo.name} IPO</div>
                 <div class="text-xs text-sub">${ipo.category} • ${ipo.exchange}</div>
-                <div class="text-xs text-emerald-600 font-semibold mt-0.5">${ipo.listingPrice > 0 ? `Listed at ₹${ipo.listingPrice} · ${ipo.listing_date}` : `Lists ${ipo.listing_date}`}</div>
+                <div class="text-xs text-emerald-600 font-semibold mt-0.5">${listedNow ? (ipo.listingPrice > 0 ? `Listed at ₹${ipo.listingPrice} · ${ipo.listing_date}` : `Listed · ${ipo.listing_date}`) : `Lists ${ipo.listing_date}`}</div>
               </div>
             </div>
 
@@ -854,20 +875,29 @@
               <div><div class="text-[10px] text-sub">Subs</div><div class="font-bold text-xs mt-0.5 text-[#6d56c1]">${ipo.subTimes > 0 ? ipo.subTimes + '×' : '-'}</div></div>
               <div><div class="text-[10px] text-sub">Issue Size</div><div class="font-bold text-xs mt-0.5">${ipo.issue_size}</div></div>
               <div><div class="text-[10px] text-sub">Min. Amount</div><div class="font-bold text-xs mt-0.5">₹${ipo.min_investment.toLocaleString('en-IN')}</div></div>
-              <div><div class="text-[10px] text-sub">Est. Listing</div><div class="font-bold text-xs mt-0.5 text-emerald-600">₹${ipo.est_listing}</div></div>
+              <div><div class="text-[10px] text-sub">${listedNow ? 'Listing' : 'Est. Listing'}</div><div class="font-bold text-xs mt-0.5 text-emerald-600">${listedNow ? (ipo.listingPrice > 0 ? '₹' + ipo.listingPrice : 'Listed') : '₹' + ipo.est_listing}</div></div>
             </div>
 
-            <!-- Live / Real-Data Calculated GMP Box -->
-            <div class="rounded-xl p-3 border ${ipo.gmp > 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}">
-              <div class="flex justify-between items-center text-xs">
-                <span class="font-bold ${ipo.gmp > 0 ? 'text-emerald-800' : 'text-sub'}">${ipo.isCalculatedGmp ? '📊 Real-Data Est. GMP' : '🔥 Live Market GMP'}</span>
-                <span class="font-extrabold text-sm ${ipo.gmp > 0 ? 'text-emerald-700' : 'text-sub'}">${ipo.gmp > 0 ? `₹${ipo.gmp} (${ipo.gmp_percent}%)` : 'Awaiting Sub'}</span>
+            ${listedNow ? `
+              <div class="rounded-xl p-3 border bg-blue-50 border-blue-200 flex items-center justify-between gap-2">
+                <div>
+                  <div class="font-bold text-xs text-blue-900">📈 Already Listed (${ipo.listing_date})</div>
+                  <div class="text-[11px] text-blue-700 mt-0.5">${ipo.listingPrice > 0 ? `Listed at ₹${ipo.listingPrice}` : 'Check live NSE / BSE trading price'}</div>
+                </div>
+                <a href="https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' share price NSE BSE')}" target="_blank" class="px-3 py-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold whitespace-nowrap">Live Price ↗</a>
               </div>
-              <div class="flex justify-between text-[11px] mt-1.5 text-sub">
-                <span>Retailer Est. Profit: <b class="text-emerald-700">₹${ipo.gmp_retailer.toLocaleString('en-IN')}</b></span>
-                <span>HNI Est. Profit: <b class="text-emerald-700">₹${ipo.gmp_hni.toLocaleString('en-IN')}</b></span>
+            ` : `
+              <div class="rounded-xl p-3 border ${ipo.gmp > 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}">
+                <div class="flex justify-between items-center text-xs">
+                  <span class="font-bold ${ipo.gmp > 0 ? 'text-emerald-800' : 'text-sub'}">${ipo.isCalculatedGmp ? '📊 Real-Data Est. GMP' : '🔥 Live Market GMP'}</span>
+                  <span class="font-extrabold text-sm ${ipo.gmp > 0 ? 'text-emerald-700' : 'text-sub'}">${ipo.gmp > 0 ? `₹${ipo.gmp} (${ipo.gmp_percent}%)` : 'Awaiting Sub'}</span>
+                </div>
+                <div class="flex justify-between text-[11px] mt-1.5 text-sub">
+                  <span>Retailer Est. Profit: <b class="text-emerald-700">₹${ipo.gmp_retailer.toLocaleString('en-IN')}</b></span>
+                  <span>HNI Est. Profit: <b class="text-emerald-700">₹${ipo.gmp_hni.toLocaleString('en-IN')}</b></span>
+                </div>
               </div>
-            </div>
+            `}
           </div>
 
           <div class="bg-white rounded-2xl p-4 border border-line">
@@ -876,7 +906,7 @@
               <div class="h-2 flex-1 bg-[#6d56c1] rounded-l-full"></div>
               <div class="h-2 flex-1 bg-[#6d56c1]/70"></div>
               <div class="h-2 flex-1 bg-[#6d56c1]/40"></div>
-              <div class="h-2 flex-1 bg-[#efecfa] rounded-r-full"></div>
+              <div class="h-2 flex-1 ${listedNow ? 'bg-[#6d56c1]' : 'bg-[#efecfa]'} rounded-r-full"></div>
             </div>
             <div class="grid grid-cols-4 text-center text-[11px]">
               <div><div class="font-bold">${ipo.open_date}</div><div class="text-sub">Open</div></div>
@@ -958,8 +988,13 @@
         barSub.innerText = `Closes ${ipo.close_date} • Min ₹${ipo.min_investment.toLocaleString('en-IN')}`;
         barBtn.innerText = 'Apply Now →';
         barBtn.onclick = () => openApplyModal(ipo.name);
+      } else if (isAlreadyListed(ipo)) {
+        barStatus.innerText = 'Listed';
+        barSub.innerText = `Listed on ${ipo.listing_date} (${ipo.exchange})`;
+        barBtn.innerText = 'Live Price ↗';
+        barBtn.onclick = () => window.open(`https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' share price NSE BSE')}`, '_blank');
       } else {
-        barStatus.innerText = ipo.badge === 'LISTED' ? 'Listed' : 'Allotment';
+        barStatus.innerText = 'Allotment';
         barSub.innerText = 'Check if you got shares...';
         barBtn.innerText = 'Check Allotment →';
         barBtn.onclick = () => openAllotmentModal();
