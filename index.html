@@ -6,12 +6,13 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>IPO Tracker - Mainboard & SME</title>
+  <title>IPO Tracker - Live GMP & Details</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#6d56c1" />
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root { --accent: #6d56c1; --accent-light: #efecfa; }
+    html { scroll-behavior: smooth; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f6f7fb; color: #18181b; -webkit-tap-highlight-color: transparent; }
     body.dark { background: #0f172a; color: #f1f5f9; }
     body.dark .bg-white { background-color: #1e293b !important; color: #f1f5f9 !important; }
@@ -61,7 +62,7 @@
     </div>
 
     <div class="px-4 py-1 bg-soft/70 flex justify-between text-[10px] text-sub border-t border-line">
-      <span id="syncStatus">Live Sync • Instant Cache</span>
+      <span id="syncStatus">Live GMP + Real-Data Calculation</span>
       <span id="lastUpdated" class="font-semibold text-emerald-600">Ready</span>
     </div>
   </header>
@@ -71,27 +72,26 @@
     <div class="bg-white rounded-2xl p-8 text-center text-sub text-xs border border-line">Loading Live IPO Data...</div>
   </main>
 
-  <!-- Full Detail Screen Modal -->
+  <!-- Full Detail Screen Modal (Single Scrollable Page) -->
   <div id="detailScreen" class="fixed inset-0 bg-[#f6f7fb] z-50 hidden flex-col max-w-md mx-auto">
-    <!-- Detail Header -->
     <div class="bg-white sticky top-0 z-20 border-b border-line">
       <div class="flex items-center justify-between px-3 py-2.5 gap-2">
         <button onclick="closeDetail()" class="w-9 h-9 rounded-full bg-soft flex items-center justify-center font-bold text-lg shrink-0">←</button>
         <h2 id="detailHeaderTitle" class="font-bold text-sm truncate flex-1 text-center">IPO Details</h2>
         <button id="detailShareBtn" class="w-9 h-9 rounded-full bg-soft flex items-center justify-center text-sm shrink-0">↗</button>
       </div>
-      <!-- Sticky Section Pills -->
+      <!-- Quick Jump Pills (Scroll to Section on Same Page) -->
       <div class="flex items-center gap-2 overflow-x-auto no-scrollbar px-3 pb-2.5 text-xs font-bold">
-        <button onclick="setDetailTab('details')" id="dtab-details" class="px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">IPO Details</button>
-        <button onclick="setDetailTab('subscription')" id="dtab-subscription" class="px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Subscription</button>
-        <button onclick="setDetailTab('financials')" id="dtab-financials" class="px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Financials</button>
-        <button onclick="setDetailTab('about')" id="dtab-about" class="px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">About</button>
-        <button onclick="setDetailTab('risks')" id="dtab-risks" class="px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Strengths & Risks</button>
+        <button onclick="scrollToSec('sec-details', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap pill-active">IPO Details</button>
+        <button onclick="scrollToSec('sec-subscription', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Subscription</button>
+        <button onclick="scrollToSec('sec-financials', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Financials</button>
+        <button onclick="scrollToSec('sec-about', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">About</button>
+        <button onclick="scrollToSec('sec-risks', this)" class="djump px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub">Strengths & Risks</button>
       </div>
     </div>
 
-    <!-- Detail Body -->
-    <div id="detailBody" class="flex-1 overflow-y-auto p-3.5 space-y-3.5 pb-28"></div>
+    <!-- Single Continuous Scrollable Body -->
+    <div id="detailBody" class="flex-1 overflow-y-auto p-3.5 space-y-4 pb-28 scroll-smooth"></div>
 
     <!-- Sticky Bottom Bar -->
     <div class="bg-white border-t border-line px-4 py-3 flex items-center justify-between gap-3 sticky bottom-0 z-30">
@@ -147,18 +147,16 @@
 
   <script>
     const WORKER_URL = "https://ipo-live-api.addag6761.workers.dev";
-    let allIpos = JSON.parse(localStorage.getItem('ipoDataCache_v3') || '[]');
+    let allIpos = JSON.parse(localStorage.getItem('ipoDataCache_v5') || '[]');
     let logoCache = JSON.parse(localStorage.getItem('logoCache_v7') || '{}');
     let savedNames = JSON.parse(localStorage.getItem('savedIpos') || '[]');
     let appliedNames = JSON.parse(localStorage.getItem('appliedIpos') || '[]');
-    let activeNav = localStorage.getItem('lastNav_v3') || 'MAINBOARD';
-    let activeSegment = localStorage.getItem('lastSeg_v3') || 'OPEN';
+    let activeNav = localStorage.getItem('lastNav_v4') || 'MAINBOARD';
+    let activeSegment = localStorage.getItem('lastSeg_v4') || 'OPEN';
     let activeDetailIpo = null;
-    let activeDetailTab = 'details';
     let activeFinMetric = 'income';
     let detailCache = {};
 
-    // Greeting by IST hour
     (function setGreeting() {
       const h = new Date().getHours();
       const g = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -197,7 +195,7 @@
 
     function setNav(nav) {
       activeNav = nav;
-      localStorage.setItem('lastNav_v3', nav);
+      localStorage.setItem('lastNav_v4', nav);
       const titles = { MAINBOARD: 'Mainboard IPOs', SME: 'SME IPOs', BIDS: 'Applied & Bids', SAVED: 'Saved IPOs' };
       document.getElementById('headerTitle').innerText = titles[nav] || 'Mainboard IPOs';
       ['MAINBOARD', 'SME', 'BIDS', 'SAVED'].forEach(k => {
@@ -209,10 +207,19 @@
 
     function setSegment(seg) {
       activeSegment = seg;
-      localStorage.setItem('lastSeg_v3', seg);
+      localStorage.setItem('lastSeg_v4', seg);
       document.getElementById('seg-OPEN').className = 'py-2 rounded-full transition ' + (seg === 'OPEN' ? 'seg-active' : '');
       document.getElementById('seg-CLOSED').className = 'py-2 rounded-full transition ' + (seg === 'CLOSED' ? 'seg-active' : '');
       renderHome();
+    }
+
+    function scrollToSec(secId, btn) {
+      document.querySelectorAll('.djump').forEach(b => {
+        b.className = 'djump px-3.5 py-1.5 rounded-full whitespace-nowrap bg-soft text-sub';
+      });
+      if (btn) btn.className = 'djump px-3.5 py-1.5 rounded-full whitespace-nowrap pill-active';
+      const el = document.getElementById(secId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function cleanNum(str) {
@@ -269,8 +276,7 @@
     function daysUntil(dateStr) {
       const d = parseIndianDate(dateStr);
       if (!d) return '';
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+      const today = new Date(); today.setHours(0, 0, 0, 0);
       const diff = Math.round((d - today) / 86400000);
       if (diff === 0) return 'today';
       if (diff === 1) return 'tomorrow';
@@ -294,6 +300,59 @@
       return 'UPCOMING';
     }
 
+    // Real-Data GMP Calculation Engine (QIB + NII + Retail + Issue Size + P/E)
+    function recalcSmartGmp(ipo) {
+      // Agar website par asli live GMP > 0 hai to wahi rakho
+      if (ipo.rawGmp > 0) {
+        ipo.gmp = ipo.rawGmp;
+        ipo.gmp_percent = ipo.upper_price > 0 ? Number(((ipo.rawGmp / ipo.upper_price) * 100).toFixed(1)) : 0;
+        ipo.isCalculatedGmp = false;
+      } else {
+        const qib = ipo.subQib || 0;
+        const nii = ipo.subNii || 0;
+        const ret = ipo.subRetail || 0;
+        const total = ipo.subTimes || 0;
+        const sizeCr = cleanNum(ipo.issue_size);
+        const pe = ipo.peRatio || 0;
+
+        let basePct = 0;
+        if (qib > 0 || nii > 0) {
+          const wSub = (qib * 0.50) + (nii * 0.30) + (ret * 0.20);
+          if (wSub >= 80) basePct = ipo.category === 'SME' ? 45 : 36;
+          else if (wSub >= 40) basePct = ipo.category === 'SME' ? 32 : 24;
+          else if (wSub >= 15) basePct = ipo.category === 'SME' ? 20 : 15;
+          else if (wSub >= 5) basePct = 9;
+          else if (wSub >= 1.5) basePct = 4;
+          else basePct = 0;
+        } else if (total > 0) {
+          if (total >= 100) basePct = ipo.category === 'SME' ? 50 : 38;
+          else if (total >= 50) basePct = ipo.category === 'SME' ? 35 : 25;
+          else if (total >= 20) basePct = 18;
+          else if (total >= 8) basePct = 10;
+          else if (total >= 3) basePct = 5;
+          else if (total >= 1) basePct = 2;
+        }
+
+        if (basePct > 0 && sizeCr > 0) {
+          if (sizeCr > 3000) basePct *= 0.75;
+          else if (sizeCr < 150 && total >= 15) basePct *= 1.15;
+        }
+        if (basePct > 0 && pe > 0) {
+          if (pe <= 20) basePct *= 1.10;
+          else if (pe >= 60) basePct *= 0.80;
+        }
+
+        const finalPct = Math.round(Math.min(basePct, ipo.category === 'SME' ? 70 : 55) * 10) / 10;
+        ipo.gmp = Math.round((ipo.upper_price * finalPct) / 100);
+        ipo.gmp_percent = finalPct;
+        ipo.isCalculatedGmp = ipo.gmp > 0;
+      }
+
+      ipo.est_listing = Math.round(ipo.upper_price + ipo.gmp);
+      ipo.gmp_retailer = Math.round(ipo.gmp * ipo.retailerShares);
+      ipo.gmp_hni = Math.round(ipo.gmp * ipo.shniShares);
+    }
+
     function extractRealLogoFromDoc(doc, companyName) {
       const imgs = Array.from(doc.querySelectorAll('img'));
       for (const img of imgs) {
@@ -305,11 +364,76 @@
           if (isValidRealLogo(fullLogo)) {
             logoCache[companyName] = fullLogo;
             localStorage.setItem('logoCache_v7', JSON.stringify(logoCache));
-            renderHome();
-            break;
+            return fullLogo;
           }
         }
       }
+      return '';
+    }
+
+    function syncSignalsFromDoc(doc, ipo) {
+      const tables = Array.from(doc.querySelectorAll('table'));
+      for (const t of tables) {
+        const low = t.innerText.toLowerCase();
+        if (low.includes('qib') || low.includes('nii') || low.includes('retail')) {
+          t.querySelectorAll('tr').forEach(tr => {
+            const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
+            if (cells.length >= 2) {
+              const label = cells[0].toLowerCase();
+              const last = cells[cells.length - 1];
+              const val = last.includes('%') ? 0 : cleanNum(last);
+              if (val <= 0) return;
+              if (/^qib/.test(label)) ipo.subQib = val;
+              else if (/^nii|^hni|^shni|^bhni/.test(label)) ipo.subNii = Math.max(ipo.subNii || 0, val);
+              else if (/retail|individual/.test(label)) ipo.subRetail = val;
+              else if (/^(total|overall)/.test(label)) ipo.subTimes = Math.max(ipo.subTimes || 0, val);
+            }
+          });
+        }
+        if (low.includes('p/e') || low.includes('eps') || low.includes('ronw')) {
+          t.querySelectorAll('tr').forEach(tr => {
+            const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
+            if (cells.length >= 2 && /p\/e/i.test(cells[0])) {
+              const peVal = cleanNum(cells[cells.length - 1]);
+              if (peVal > 0 && peVal < 500) ipo.peRatio = peVal;
+            }
+          });
+        }
+        if (low.includes('listing at') || low.includes('listing price')) {
+          t.querySelectorAll('tr').forEach(tr => {
+            const cells = Array.from(tr.querySelectorAll('td, th')).map(c => c.innerText.trim());
+            if (cells.length >= 2) {
+              const k = cells[0].toLowerCase();
+              if (k.includes('listing at')) ipo.exchange = cells[1].replace(/\s+/g, ' ');
+              if (k.includes('listing price') && cleanNum(cells[1]) > 0) ipo.listingPrice = cleanNum(cells[1]);
+            }
+          });
+        }
+      }
+      recalcSmartGmp(ipo);
+    }
+
+    async function autoSyncHomeSignals(ipos) {
+      const targets = ipos.filter(i => !logoCache[i.name] || i.gmp === 0 || (i.status === 'CLOSED' && !i.listingPrice));
+      if (!targets.length) return;
+      document.getElementById('syncStatus').innerText = `Calculating live GMP (${targets.length})...`;
+      for (let i = 0; i < targets.length; i += 3) {
+        const batch = targets.slice(i, i + 3);
+        await Promise.all(batch.map(async (ipo) => {
+          const autoSlug = ipo.slug || ipo.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-ipo';
+          const fetchUrl = ipo.ipoId ? `${WORKER_URL}?mode=detail&id=${ipo.ipoId}&slug=${autoSlug}` : `${WORKER_URL}?mode=detail&id=1&slug=${autoSlug}`;
+          try {
+            const res = await fetch(fetchUrl);
+            const html = await res.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            extractRealLogoFromDoc(doc, ipo.name);
+            syncSignalsFromDoc(doc, ipo);
+          } catch (e) {}
+        }));
+        localStorage.setItem('ipoDataCache_v5', JSON.stringify(allIpos));
+        renderHome();
+      }
+      document.getElementById('syncStatus').innerText = 'Live GMP + Real-Data Calculation';
     }
 
     async function fetchLiveFromWorker() {
@@ -375,10 +499,9 @@
           const retailerShares = (category === 'SME' && (lot * upperPrice) < 200000) ? lot * 2 : lot;
           const shniShares = category === 'SME' ? retailerShares + lot : lot * Math.max(14, Math.ceil(205000 / (lot * upperPrice)));
           const bhniShares = category === 'SME' ? lot * 8 : lot * Math.max(68, Math.ceil(1005000 / (lot * upperPrice)));
-          const gmpVal = cleanNum(gmpRaw.split('(')[0]);
-          const gmpPct = upperPrice > 0 ? Number(((gmpVal / upperPrice) * 100).toFixed(1)) : 0;
+          const rawGmp = cleanNum(gmpRaw.split('(')[0]);
 
-          parsed.push({
+          const ipoObj = {
             id: idx + 1,
             slug,
             ipoId,
@@ -396,22 +519,33 @@
             lot_size: lot,
             issue_size: issueSizeRaw.includes('₹') ? issueSizeRaw : `₹${issueSizeRaw}`,
             min_investment: Math.round(upperPrice * retailerShares),
-            gmp: gmpVal,
-            gmp_percent: gmpPct,
+            rawGmp,
+            gmp: rawGmp,
+            gmp_percent: 0,
+            isCalculatedGmp: false,
+            est_listing: upperPrice,
+            gmp_retailer: 0,
+            gmp_hni: 0,
             subTimes,
+            subQib: 0,
+            subNii: 0,
+            subRetail: 0,
+            peRatio: 0,
             retailerShares,
             shniShares,
             bhniShares,
             exchange: 'NSE, BSE',
-            listingPrice: 0,
-            closingPrice: 0
-          });
+            listingPrice: 0
+          };
+          recalcSmartGmp(ipoObj);
+          parsed.push(ipoObj);
         });
 
         allIpos = parsed;
-        localStorage.setItem('ipoDataCache_v3', JSON.stringify(allIpos));
+        localStorage.setItem('ipoDataCache_v5', JSON.stringify(allIpos));
         document.getElementById('lastUpdated').innerText = `Live (${parsed.length}) • ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
         renderHome();
+        autoSyncHomeSignals(parsed);
       } catch (e) {
         document.getElementById('lastUpdated').innerText = 'Retry Sync';
       }
@@ -447,7 +581,6 @@
         return;
       }
 
-      // Awaiting Listing / Open & Upcoming Section
       const isClosedTab = activeSegment === 'CLOSED' && (activeNav === 'MAINBOARD' || activeNav === 'SME');
       const awaiting = isClosedTab ? list.filter(i => i.badge !== 'LISTED') : list;
       const listed = isClosedTab ? list.filter(i => i.badge === 'LISTED') : [];
@@ -467,6 +600,10 @@
             ? `<span class="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold">● Upcoming</span>`
             : `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold">● Allotment Awaited</span>`;
 
+          const gmpBadgeText = ipo.gmp > 0
+            ? `${ipo.isCalculatedGmp ? 'Est. GMP' : 'GMP'}: ₹${ipo.gmp} (${ipo.gmp_percent}%) • Profit: ₹${ipo.gmp_retailer.toLocaleString('en-IN')}`
+            : 'GMP: Awaiting Demand / Sub';
+
           return `
           <div onclick="openDetail(${ipo.id})" class="bg-white rounded-2xl p-4 border border-line shadow-sm cursor-pointer active:scale-[0.99] transition">
             <div class="flex items-start justify-between gap-2.5 mb-3">
@@ -483,13 +620,17 @@
               <button onclick="event.stopPropagation(); toggleSave('${ipo.name.replace(/'/g, "\\'")}')" class="w-8 h-8 rounded-full bg-soft flex items-center justify-center text-sm shrink-0 ${isSaved ? 'text-amber-500' : 'text-sub'}">★</button>
             </div>
 
-            <div class="grid grid-cols-3 gap-y-2.5 gap-x-2 bg-soft rounded-xl p-3 text-center">
+            <div class="grid grid-cols-3 gap-y-2.5 gap-x-2 bg-soft rounded-xl p-3 text-center mb-2.5">
               <div><div class="text-[10px] text-sub">Offer Price</div><div class="font-bold text-xs mt-0.5">${ipo.price}</div></div>
               <div><div class="text-[10px] text-sub">Lot Size</div><div class="font-bold text-xs mt-0.5">${ipo.lot_size}</div></div>
               <div><div class="text-[10px] text-sub">Subs</div><div class="font-bold text-xs mt-0.5 text-[#6d56c1]">${ipo.subTimes > 0 ? ipo.subTimes + '×' : '-'}</div></div>
               <div><div class="text-[10px] text-sub">Issue Size</div><div class="font-bold text-xs mt-0.5">${ipo.issue_size}</div></div>
               <div><div class="text-[10px] text-sub">Min. Amount</div><div class="font-bold text-xs mt-0.5">₹${ipo.min_investment.toLocaleString('en-IN')}</div></div>
-              <div><div class="text-[10px] text-sub">Dates</div><div class="font-bold text-[11px] mt-0.5">${ipo.open_date}</div></div>
+              <div><div class="text-[10px] text-sub">Est. Listing</div><div class="font-bold text-xs mt-0.5 text-emerald-600">₹${ipo.est_listing}</div></div>
+            </div>
+
+            <div class="px-3 py-2 rounded-xl text-[11px] font-bold ${ipo.gmp > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-soft text-sub'}">
+              ${ipo.gmp > 0 ? '🔥' : '⏳'} ${gmpBadgeText}
             </div>
           </div>`;
         }).join('');
@@ -498,9 +639,10 @@
       if (listed.length) {
         html += `<div class="flex items-center gap-2 px-1 pt-2"><span class="text-sm font-extrabold">Listed IPOs</span><span class="px-2 py-0.5 rounded-full bg-soft text-[11px] font-bold">${listed.length}</span></div>`;
         html += listed.map(ipo => {
-          const listPx = ipo.listingPrice || (ipo.upper_price + ipo.gmp);
-          const pct = ipo.upper_price > 0 ? (((listPx - ipo.upper_price) / ipo.upper_price) * 100).toFixed(2) : '0.00';
-          const isGain = parseFloat(pct) >= 0;
+          const listPx = ipo.listingPrice > 0 ? ipo.listingPrice : (ipo.gmp > 0 ? ipo.upper_price + ipo.gmp : 0);
+          const pct = (listPx > 0 && ipo.upper_price > 0) ? (((listPx - ipo.upper_price) / ipo.upper_price) * 100).toFixed(2) : null;
+          const isGain = pct !== null ? parseFloat(pct) >= 0 : true;
+
           return `
           <div onclick="openDetail(${ipo.id})" class="bg-white rounded-2xl p-4 border border-line shadow-sm cursor-pointer">
             <div class="flex items-start justify-between gap-2.5 mb-3">
@@ -508,21 +650,23 @@
                 ${renderLogoHtml(ipo)}
                 <div class="min-w-0">
                   <h3 class="font-bold text-[15px] leading-snug truncate">${ipo.name}</h3>
-                  <div class="text-xs text-sub mt-0.5">Listed at ₹${listPx} · ${ipo.listing_date}</div>
+                  <div class="text-xs text-sub mt-0.5">${listPx > 0 ? `Listed at ₹${listPx}` : 'Listed'} · ${ipo.listing_date}</div>
                 </div>
               </div>
-              <button onclick="event.stopPropagation(); shareIpo('${ipo.name}', '${ipo.price}')" class="w-8 h-8 rounded-full bg-[#efecfa] text-[#6d56c1] flex items-center justify-center text-xs shrink-0">↗</button>
+              <a onclick="event.stopPropagation()" href="https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' share price NSE BSE')}" target="_blank" class="px-2.5 py-1 rounded-full bg-[#efecfa] text-[#6d56c1] text-[10px] font-bold shrink-0">Live Price ↗</a>
             </div>
 
             <div class="grid grid-cols-3 gap-2 bg-soft rounded-xl p-3 text-center mb-2.5">
               <div><div class="text-[10px] text-sub">Offer Price</div><div class="font-bold text-xs mt-0.5">${ipo.price}</div></div>
               <div><div class="text-[10px] text-sub">Subs</div><div class="font-bold text-xs mt-0.5">${ipo.subTimes > 0 ? ipo.subTimes + '×' : '-'}</div></div>
-              <div><div class="text-[10px] text-sub">Est. Listing</div><div class="font-bold text-xs mt-0.5 ${isGain ? 'text-emerald-600' : 'text-red-500'}">₹${listPx} (${pct}%)</div></div>
+              <div><div class="text-[10px] text-sub">Listing</div><div class="font-bold text-xs mt-0.5 ${pct !== null ? (isGain ? 'text-emerald-600' : 'text-red-500') : ''}">${listPx > 0 ? `₹${listPx} (${pct}%)` : 'Check'}</div></div>
             </div>
 
-            <div class="px-3 py-2 rounded-xl text-[11px] font-bold ${isGain ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">
-              ${isGain ? '↗' : '↘'} Listing Price: ₹${listPx} at a ${isGain ? 'Premium' : 'Discount'} of ${Math.abs(pct)}%
-            </div>
+            ${pct !== null ? `
+              <div class="px-3 py-2 rounded-xl text-[11px] font-bold ${isGain ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">
+                ${isGain ? '↗' : '↘'} Listing Price: ₹${listPx} at a ${isGain ? 'Premium' : 'Discount'} of ${Math.abs(pct)}%
+              </div>
+            ` : ''}
           </div>`;
         }).join('');
       }
@@ -530,104 +674,202 @@
       box.innerHTML = html;
     }
 
-    function setDetailTab(tab) {
-      activeDetailTab = tab;
-      ['details', 'subscription', 'financials', 'about', 'risks'].forEach(t => {
-        const el = document.getElementById('dtab-' + t);
-        el.className = 'px-3.5 py-1.5 rounded-full whitespace-nowrap ' + (t === tab ? 'pill-active' : 'bg-soft text-sub');
-      });
-      renderDetailBody();
-    }
-
     function setFinMetric(metric) {
       activeFinMetric = metric;
       renderDetailBody();
     }
 
-    function parseDetailHtml(doc, ipo) {
+    function extractFinancialsForChart(doc) {
+      const tables = Array.from(doc.querySelectorAll('table'));
+      const finTable = tables.find(t => {
+        const l = t.innerText.toLowerCase();
+        return (l.includes('revenue') || l.includes('total income')) && (l.includes('profit') || l.includes('assets'));
+      });
+      if (!finTable) return null;
+
+      const rows = Array.from(finTable.querySelectorAll('tr')).map(tr =>
+        Array.from(tr.querySelectorAll('th, td')).map(c => c.innerText.trim())
+      ).filter(r => r.length >= 3);
+
+      if (rows.length < 2) return null;
+      const header = rows[0];
+      const years = header.slice(1, 4).map(h => h.replace(/31\s*/i, '').replace(/20(\d\d)/, "'$1").trim());
+
+      const findRowVals = (regex) => {
+        const r = rows.find(row => regex.test(row[0].toLowerCase()));
+        if (!r) return null;
+        return r.slice(1, 4).map(v => cleanNum(v));
+      };
+
+      const income = findRowVals(/total income|revenue/);
+      const pat = findRowVals(/profit after tax|pat|net profit/);
+      const networth = findRowVals(/net worth|equity/);
+
+      if (!income && !pat && !networth) return null;
+      return { years, income, pat, networth };
+    }
+
+    function extractSectionContent(doc, headingRegex) {
+      const headings = Array.from(doc.querySelectorAll('h1, h2, h3, h4, strong, b'));
+      const h = headings.find(el => headingRegex.test(el.innerText.trim().toLowerCase()) && el.innerText.trim().length < 80);
+      if (!h) return '';
+      let out = [];
+      let sib = h.nextElementSibling;
+      let count = 0;
+      while (sib && count < 4) {
+        if (/^H[1-4]$/.test(sib.tagName)) break;
+        if (sib.tagName === 'P' || sib.tagName === 'UL' || sib.tagName === 'OL') {
+          const txt = sib.innerText.trim();
+          if (txt.length > 20) out.push(sib.outerHTML);
+        }
+        sib = sib.nextElementSibling;
+        count++;
+      }
+      return out.join('');
+    }
+
+    function parseDetailHtml(doc) {
       const tables = Array.from(doc.querySelectorAll('table')).map(t => ({
         text: t.innerText.trim(),
         low: t.innerText.toLowerCase(),
         html: t.outerHTML
       }));
 
-      const aboutEl = Array.from(doc.querySelectorAll('p')).find(p => p.innerText.trim().length > 120);
-      const docLinks = Array.from(doc.querySelectorAll('a[href]')).filter(a => /drhp|rhp|anchor/i.test(a.innerText)).map(a => ({
-        label: a.innerText.trim().slice(0, 12).toUpperCase(),
-        href: a.getAttribute('href')
-      }));
+      const finChart = extractFinancialsForChart(doc);
+      const aboutHtml = extractSectionContent(doc, /about\s+/);
+      const strengthsHtml = extractSectionContent(doc, /strength|competitive/);
+      const risksHtml = extractSectionContent(doc, /risk|weakness/);
 
-      return { tables, aboutText: aboutEl ? aboutEl.innerText.trim() : '', docLinks };
+      const docLinks = {};
+      Array.from(doc.querySelectorAll('a[href]')).forEach(a => {
+        const txt = a.innerText.trim().toLowerCase();
+        const href = a.getAttribute('href');
+        if (!href || href === '#') return;
+        if (txt.includes('drhp') && !docLinks.drhp) docLinks.drhp = href;
+        else if (txt.includes('rhp') && !docLinks.rhp) docLinks.rhp = href;
+        else if (txt.includes('anchor') && !docLinks.anchor) docLinks.anchor = href;
+      });
+
+      return { tables, finChart, aboutHtml, strengthsHtml, risksHtml, docLinks };
     }
 
-    function renderBarChart() {
-      const dataMap = {
-        income: { label: 'Total income', vals: [825.93, 1000.65, 1324.03], note: '+32.3% vs previous year (sample layout until live KPI table parsed)' },
-        pat: { label: 'Profit after tax', vals: [-117.41, -148.88, -120.5], note: 'Net profit trend (₹ Cr)' },
-        networth: { label: 'Net worth', vals: [107.91, 222.04, 340.2], note: 'Net worth growth (₹ Cr)' }
+    function renderRealBarChart(finChart) {
+      if (!finChart) return '';
+      const map = {
+        income: { label: 'Total income', vals: finChart.income },
+        pat: { label: 'Profit after tax', vals: finChart.pat },
+        networth: { label: 'Net worth', vals: finChart.networth }
       };
-      const cur = dataMap[activeFinMetric];
-      const maxAbs = Math.max(...cur.vals.map(v => Math.abs(v)), 1);
-      const years = ["Mar '24", "Mar '25", "Mar '26"];
+
+      if (!map[activeFinMetric].vals) {
+        if (finChart.income) activeFinMetric = 'income';
+        else if (finChart.pat) activeFinMetric = 'pat';
+        else if (finChart.networth) activeFinMetric = 'networth';
+      }
+
+      const cur = map[activeFinMetric];
+      if (!cur.vals || !cur.vals.length) return '';
+
+      const years = [...finChart.years].reverse();
+      const vals = [...cur.vals].reverse();
+      const maxAbs = Math.max(...vals.map(v => Math.abs(v)), 1);
+
+      let yoyHtml = '';
+      if (vals.length >= 2 && vals[vals.length - 2] !== 0) {
+        const prev = vals[vals.length - 2];
+        const latest = vals[vals.length - 1];
+        const pct = (((latest - prev) / Math.abs(prev)) * 100).toFixed(1);
+        const up = parseFloat(pct) >= 0;
+        yoyHtml = `<div class="text-[11px] font-semibold mt-2.5 ${up ? 'text-emerald-600' : 'text-red-500'}">${up ? '↗ +' : '↘ '}${pct}% ${cur.label.toLowerCase()}, ${years[years.length - 1]} vs ${years[years.length - 2]}</div>`;
+      }
 
       return `
         <div class="bg-white rounded-2xl p-4 border border-line">
           <h3 class="font-extrabold text-sm mb-3">Company Financials (in Crs)</h3>
           <div class="flex gap-2 mb-4 text-[11px] font-bold overflow-x-auto no-scrollbar">
-            <button onclick="setFinMetric('income')" class="px-3 py-1.5 rounded-full whitespace-nowrap ${activeFinMetric==='income'?'pill-active':'bg-soft text-sub'}">Total income</button>
-            <button onclick="setFinMetric('pat')" class="px-3 py-1.5 rounded-full whitespace-nowrap ${activeFinMetric==='pat'?'pill-active':'bg-soft text-sub'}">Profit after tax</button>
-            <button onclick="setFinMetric('networth')" class="px-3 py-1.5 rounded-full whitespace-nowrap ${activeFinMetric==='networth'?'pill-active':'bg-soft text-sub'}">Net worth</button>
+            ${finChart.income ? `<button onclick="setFinMetric('income')" class="px-3 py-1.5 rounded-full whitespace-nowrap ${activeFinMetric==='income'?'pill-active':'bg-soft text-sub'}">Total income</button>` : ''}
+            ${finChart.pat ? `<button onclick="setFinMetric('pat')" class="px-3 py-1.5 rounded-full whitespace-nowrap ${activeFinMetric==='pat'?'pill-active':'bg-soft text-sub'}">Profit after tax</button>` : ''}
+            ${finChart.networth ? `<button onclick="setFinMetric('networth')" class="px-3 py-1.5 rounded-full whitespace-nowrap ${activeFinMetric==='networth'?'pill-active':'bg-soft text-sub'}">Net worth</button>` : ''}
           </div>
           <div class="flex items-end justify-around h-36 pt-6 border-b border-line px-2">
-            ${cur.vals.map((v, i) => {
-              const h = Math.max(14, Math.round((Math.abs(v) / maxAbs) * 90));
-              const col = i === 2 ? 'bg-[#6d56c1]' : 'bg-[#c4b5fd]';
+            ${vals.map((v, i) => {
+              const h = Math.max(12, Math.round((Math.abs(v) / maxAbs) * 88));
+              const col = v < 0 ? 'bg-red-400' : (i === vals.length - 1 ? 'bg-[#6d56c1]' : 'bg-[#c4b5fd]');
               return `<div class="flex flex-col items-center gap-1.5">
                 <span class="text-[11px] font-bold">${v}</span>
                 <div class="w-12 rounded-t-lg ${col}" style="height:${h}px"></div>
-                <span class="text-[11px] text-sub">${years[i]}</span>
+                <span class="text-[11px] text-sub">${years[i] || ''}</span>
               </div>`;
             }).join('')}
           </div>
-          <div class="text-[11px] text-emerald-600 font-semibold mt-2.5">${cur.note}</div>
+          ${yoyHtml}
         </div>
       `;
     }
 
+    // Renders ALL 5 sections stacked on ONE scrollable page
     function renderDetailBody() {
       const ipo = activeDetailIpo;
       if (!ipo) return;
-      const d = detailCache[ipo.id] || { tables: [], aboutText: '', docLinks: [] };
+      const d = detailCache[ipo.id];
       const body = document.getElementById('detailBody');
 
-      const heroCard = `
-        <div class="bg-white rounded-2xl p-4 border border-line">
-          <div class="flex items-center gap-3 mb-3">
-            ${renderLogoHtml(ipo, 'w-14 h-14')}
-            <div class="min-w-0">
-              <div class="font-extrabold text-base truncate">${ipo.name} IPO</div>
-              <div class="text-xs text-sub">${ipo.category} • ${ipo.exchange}</div>
-              <div class="text-xs text-emerald-600 font-semibold mt-0.5">${ipo.badge === 'LISTED' ? `Listed · ${ipo.listing_date}` : `Lists ${ipo.listing_date}`}</div>
+      if (!d) {
+        body.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center text-xs text-sub border border-line">Fetching live data & calculating GMP for ${ipo.name}...</div>`;
+        return;
+      }
+
+      const retLots = Math.round(ipo.retailerShares / ipo.lot_size);
+      const shniLots = Math.round(ipo.shniShares / ipo.lot_size);
+      const bhniLots = Math.round(ipo.bhniShares / ipo.lot_size);
+
+      const overviewTables = d.tables.filter(t => t.low.includes('face value') || t.low.includes('registrar') || t.low.includes('lead manager') || t.low.includes('issue size'));
+      const subTables = d.tables.filter(t => t.low.includes('qib') || t.low.includes('nii') || t.low.includes('retail') || t.low.includes('subscription'));
+      const kpiTables = d.tables.filter(t => t.low.includes('p/e') || t.low.includes('eps') || t.low.includes('ronw'));
+      const finTables = d.tables.filter(t => t.low.includes('revenue') || t.low.includes('assets') || t.low.includes('profit') || t.low.includes('net worth'));
+      const resTables = d.tables.filter(t => t.low.includes('reservation') || t.low.includes('shares offered'));
+      const promTables = d.tables.filter(t => t.low.includes('promoter'));
+      const objTables = d.tables.filter(t => t.low.includes('object'));
+
+      const drhpUrl = d.docLinks.drhp || `https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' DRHP PDF')}`;
+      const rhpUrl = d.docLinks.rhp || `https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' RHP PDF')}`;
+      const anchorUrl = d.docLinks.anchor || `https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' Anchor Investors PDF')}`;
+
+      body.innerHTML = `
+        <!-- 1. IPO DETAILS SECTION -->
+        <section id="sec-details" class="space-y-3.5 scroll-mt-4">
+          <div class="bg-white rounded-2xl p-4 border border-line">
+            <div class="flex items-center gap-3 mb-3">
+              ${renderLogoHtml(ipo, 'w-14 h-14')}
+              <div class="min-w-0">
+                <div class="font-extrabold text-base truncate">${ipo.name} IPO</div>
+                <div class="text-xs text-sub">${ipo.category} • ${ipo.exchange}</div>
+                <div class="text-xs text-emerald-600 font-semibold mt-0.5">${ipo.listingPrice > 0 ? `Listed at ₹${ipo.listingPrice} · ${ipo.listing_date}` : `Lists ${ipo.listing_date}`}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-y-2.5 gap-x-2 bg-soft rounded-xl p-3 text-center mb-3">
+              <div><div class="text-[10px] text-sub">Offer Price</div><div class="font-bold text-xs mt-0.5">${ipo.price}</div></div>
+              <div><div class="text-[10px] text-sub">Lot Size</div><div class="font-bold text-xs mt-0.5">${ipo.lot_size}</div></div>
+              <div><div class="text-[10px] text-sub">Subs</div><div class="font-bold text-xs mt-0.5 text-[#6d56c1]">${ipo.subTimes > 0 ? ipo.subTimes + '×' : '-'}</div></div>
+              <div><div class="text-[10px] text-sub">Issue Size</div><div class="font-bold text-xs mt-0.5">${ipo.issue_size}</div></div>
+              <div><div class="text-[10px] text-sub">Min. Amount</div><div class="font-bold text-xs mt-0.5">₹${ipo.min_investment.toLocaleString('en-IN')}</div></div>
+              <div><div class="text-[10px] text-sub">Est. Listing</div><div class="font-bold text-xs mt-0.5 text-emerald-600">₹${ipo.est_listing}</div></div>
+            </div>
+
+            <!-- Live / Real-Data Calculated GMP Box -->
+            <div class="rounded-xl p-3 border ${ipo.gmp > 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}">
+              <div class="flex justify-between items-center text-xs">
+                <span class="font-bold ${ipo.gmp > 0 ? 'text-emerald-800' : 'text-sub'}">${ipo.isCalculatedGmp ? '📊 Real-Data Est. GMP' : '🔥 Live Market GMP'}</span>
+                <span class="font-extrabold text-sm ${ipo.gmp > 0 ? 'text-emerald-700' : 'text-sub'}">${ipo.gmp > 0 ? `₹${ipo.gmp} (${ipo.gmp_percent}%)` : 'Awaiting Sub'}</span>
+              </div>
+              <div class="flex justify-between text-[11px] mt-1.5 text-sub">
+                <span>Retailer Est. Profit: <b class="text-emerald-700">₹${ipo.gmp_retailer.toLocaleString('en-IN')}</b></span>
+                <span>HNI Est. Profit: <b class="text-emerald-700">₹${ipo.gmp_hni.toLocaleString('en-IN')}</b></span>
+              </div>
             </div>
           </div>
-          <div class="grid grid-cols-3 gap-y-2.5 gap-x-2 bg-soft rounded-xl p-3 text-center">
-            <div><div class="text-[10px] text-sub">Offer Price</div><div class="font-bold text-xs mt-0.5">${ipo.price}</div></div>
-            <div><div class="text-[10px] text-sub">Lot Size</div><div class="font-bold text-xs mt-0.5">${ipo.lot_size}</div></div>
-            <div><div class="text-[10px] text-sub">Subs</div><div class="font-bold text-xs mt-0.5 text-[#6d56c1]">${ipo.subTimes > 0 ? ipo.subTimes + '×' : '-'}</div></div>
-            <div><div class="text-[10px] text-sub">Issue Size</div><div class="font-bold text-xs mt-0.5">${ipo.issue_size}</div></div>
-            <div><div class="text-[10px] text-sub">Min. Amount</div><div class="font-bold text-xs mt-0.5">₹${ipo.min_investment.toLocaleString('en-IN')}</div></div>
-            <div><div class="text-[10px] text-sub">GMP / Est.</div><div class="font-bold text-xs mt-0.5 text-emerald-600">${ipo.gmp > 0 ? `₹${ipo.gmp} (${ipo.gmp_percent}%)` : '-'}</div></div>
-          </div>
-        </div>
-      `;
 
-      if (activeDetailTab === 'details') {
-        const retLots = Math.round(ipo.retailerShares / ipo.lot_size);
-        const shniLots = Math.round(ipo.shniShares / ipo.lot_size);
-        const bhniLots = Math.round(ipo.bhniShares / ipo.lot_size);
-        const overviewTables = d.tables.filter(t => t.low.includes('face value') || t.low.includes('registrar') || t.low.includes('lead manager') || t.low.includes('issue size'));
-
-        body.innerHTML = heroCard + `
           <div class="bg-white rounded-2xl p-4 border border-line">
             <div class="font-extrabold text-sm mb-3">IPO Timeline</div>
             <div class="flex items-center justify-between px-2 mb-2">
@@ -656,57 +898,48 @@
             </table>
           </div>
 
-          ${overviewTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Issue Overview</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
+          ${overviewTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Issue Details</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
 
           <div class="bg-white rounded-2xl p-4 border border-line">
             <div class="flex gap-2">
-              <button onclick="window.open('https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' DRHP PDF')}','_blank')" class="flex-1 py-2 rounded-full border border-line bg-soft text-xs font-bold">📄 DRHP</button>
-              <button onclick="window.open('https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' RHP PDF')}','_blank')" class="flex-1 py-2 rounded-full border border-line bg-soft text-xs font-bold">📄 RHP</button>
-              <button onclick="window.open('https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' Anchor Investors')}','_blank')" class="flex-1 py-2 rounded-full border border-line bg-soft text-xs font-bold">⚓ ANCHOR</button>
+              <a href="${drhpUrl}" target="_blank" class="flex-1 py-2 rounded-full border border-line bg-soft text-xs font-bold text-center">📄 DRHP</a>
+              <a href="${rhpUrl}" target="_blank" class="flex-1 py-2 rounded-full border border-line bg-soft text-xs font-bold text-center">📄 RHP</a>
+              <a href="${anchorUrl}" target="_blank" class="flex-1 py-2 rounded-full border border-line bg-soft text-xs font-bold text-center">⚓ ANCHOR</a>
             </div>
           </div>
-        `;
-      } else if (activeDetailTab === 'subscription') {
-        const subTables = d.tables.filter(t => t.low.includes('qib') || t.low.includes('nii') || t.low.includes('retail') || t.low.includes('subscription'));
-        const kpiTables = d.tables.filter(t => t.low.includes('p/e') || t.low.includes('eps') || t.low.includes('ronw'));
-        body.innerHTML = `
-          ${subTables.length ? subTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Subscription Details</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('') : `<div class="bg-white rounded-2xl p-6 text-center text-xs text-sub border border-line">Live subscription table not yet available for this IPO.</div>`}
+        </section>
+
+        <!-- 2. SUBSCRIPTION & VALUATIONS SECTION -->
+        <section id="sec-subscription" class="space-y-3.5 scroll-mt-4 pt-1">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-[#6d56c1] px-1">Subscription & Valuations</div>
+          ${subTables.length ? subTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Subscription Details</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('') : `<div class="bg-white rounded-2xl p-5 text-center text-xs text-sub border border-line">Live subscription data not published yet.</div>`}
           ${kpiTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Valuations & KPI</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
-        `;
-      } else if (activeDetailTab === 'financials') {
-        const finTables = d.tables.filter(t => t.low.includes('revenue') || t.low.includes('assets') || t.low.includes('profit') || t.low.includes('net worth'));
-        const resTables = d.tables.filter(t => t.low.includes('reservation') || t.low.includes('shares offered'));
-        body.innerHTML = renderBarChart() +
-          finTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Financial Table (₹ Cr)</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('') +
-          resTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Reservation Category Wise</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('');
-      } else if (activeDetailTab === 'about') {
-        const promTables = d.tables.filter(t => t.low.includes('promoter'));
-        const objTables = d.tables.filter(t => t.low.includes('object'));
-        body.innerHTML = `
-          <div class="bg-white rounded-2xl p-4 border border-line">
-            <div class="font-extrabold text-sm mb-2">About Company</div>
-            <p class="text-xs leading-relaxed text-sub">${d.aboutText || `${ipo.name} is launching a ${ipo.category} IPO with an issue size of ${ipo.issue_size} at a price band of ${ipo.price}.`}</p>
-          </div>
+        </section>
+
+        <!-- 3. FINANCIALS & RESERVATION SECTION -->
+        <section id="sec-financials" class="space-y-3.5 scroll-mt-4 pt-1">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-[#6d56c1] px-1">Financials & Reservation</div>
+          ${renderRealBarChart(d.finChart)}
+          ${finTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Company Financials</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
+          ${resTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Reservation Category Wise</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
+        </section>
+
+        <!-- 4. ABOUT, PROMOTERS & OBJECTIVES SECTION -->
+        <section id="sec-about" class="space-y-3.5 scroll-mt-4 pt-1">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-[#6d56c1] px-1">About, Promoters & Objectives</div>
+          ${d.aboutHtml ? `<div class="bg-white rounded-2xl p-4 border border-line space-y-2 text-xs leading-relaxed"><div class="font-extrabold text-sm">About Company</div><div class="text-sub space-y-2">${d.aboutHtml}</div></div>` : ''}
           ${promTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Promoter(s) Holding</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
           ${objTables.map(t => `<div class="bg-white rounded-2xl p-4 border border-line overflow-x-auto"><div class="font-extrabold text-sm mb-2">Issue Objective(s)</div>${t.html.replace('<table', '<table class="w-full dtable"')}</div>`).join('')}
-          <div class="bg-white rounded-2xl p-4 border border-line">
-            <div class="font-extrabold text-sm mb-2">IPO Notes by Brokers/Analysts</div>
-            <div class="h-2 rounded-full bg-amber-600/80 overflow-hidden mb-2"><div class="h-full bg-emerald-600" style="width:45%"></div></div>
-            <div class="text-[11px] text-sub">Check latest broker Subscribe / Neutral views on <a href="https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' IPO broker review subscribe neutral')}" target="_blank" class="text-[#6d56c1] font-bold underline">Google ↗</a></div>
-          </div>
-        `;
-      } else {
-        body.innerHTML = `
-          <div class="bg-white rounded-2xl p-4 border border-line">
-            <div class="font-extrabold text-sm mb-2 text-emerald-700">Strengths</div>
-            <p class="text-xs text-sub">Check audited strengths, market position, and revenue growth directly from the <a href="https://www.google.com/search?q=${encodeURIComponent(ipo.name + ' IPO strengths risks')}" target="_blank" class="text-[#6d56c1] font-bold underline">RHP / Research Notes ↗</a>.</p>
-          </div>
-          <div class="bg-white rounded-2xl p-4 border border-line">
-            <div class="font-extrabold text-sm mb-2 text-red-600">Risks</div>
-            <p class="text-xs text-sub">Review debt, promoter dilution, valuation multiples, and negative cash flows before applying.</p>
-          </div>
-        `;
-      }
+        </section>
+
+        <!-- 5. STRENGTHS & RISKS SECTION -->
+        <section id="sec-risks" class="space-y-3.5 scroll-mt-4 pt-1">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-[#6d56c1] px-1">Strengths & Risks</div>
+          ${d.strengthsHtml ? `<div class="bg-white rounded-2xl p-4 border border-line space-y-2 text-xs"><div class="font-extrabold text-sm text-emerald-700">Strengths</div><div class="text-sub space-y-1">${d.strengthsHtml}</div></div>` : ''}
+          ${d.risksHtml ? `<div class="bg-white rounded-2xl p-4 border border-line space-y-2 text-xs"><div class="font-extrabold text-sm text-red-600">Risks</div><div class="text-sub space-y-1">${d.risksHtml}</div></div>` : ''}
+          ${(!d.strengthsHtml && !d.risksHtml) ? `<div class="bg-white rounded-2xl p-5 text-center text-xs text-sub border border-line">Strengths & Risks not available on source page for this IPO.</div>` : ''}
+        </section>
+      `;
     }
 
     async function openDetail(id) {
@@ -734,7 +967,8 @@
 
       document.getElementById('detailScreen').classList.remove('hidden');
       document.getElementById('detailScreen').classList.add('flex');
-      setDetailTab('details');
+      document.getElementById('detailBody').scrollTop = 0;
+      renderDetailBody();
 
       if (!detailCache[ipo.id]) {
         const autoSlug = ipo.slug || ipo.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-ipo';
@@ -746,7 +980,8 @@
           const html = await res.text();
           const doc = new DOMParser().parseFromString(html, 'text/html');
           extractRealLogoFromDoc(doc, ipo.name);
-          detailCache[ipo.id] = parseDetailHtml(doc, ipo);
+          syncSignalsFromDoc(doc, ipo);
+          detailCache[ipo.id] = parseDetailHtml(doc);
           renderDetailBody();
         } catch (e) {}
       }
@@ -774,12 +1009,11 @@
     }
 
     function shareIpo(name, price) {
-      const txt = `${name} IPO (${price}) — Check details & allotment status!`;
+      const txt = `${name} IPO (${price}) — Check Live GMP, Subscription & Allotment!`;
       if (navigator.share) navigator.share({ title: name, text: txt });
       else alert(txt);
     }
 
-    // Restore state on refresh
     setNav(activeNav);
     setSegment(activeSegment);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
